@@ -43,6 +43,45 @@ jobs:
             printf 'NUVIO_SUPABASE_URL=https://api.nuvio.tv\nNUVIO_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNTIxMzQ2LCJleHAiOjE5MzkyMDEzNDZ9.tmQaj682pwzehpqlgCDMnySOqiUvpgRbrE43T4VJpDI\n' > local.properties
           fi
 
+      - name: Apply prefetch patch (start looking for streams when the details page opens)
+        run: |
+          F=composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+          # always start from the official file, so nothing pasted by hand can break the build
+          git fetch --depth=1 https://github.com/NuvioMedia/NuvioMobile.git cmp-rewrite
+          git checkout FETCH_HEAD -- "$F"
+          python3 - <<'PY'
+          import re
+          F = "composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt"
+          s = open(F, encoding="utf-8").read()
+          anchor = "                val onPrimaryPlayClick: () -> Unit = {\n"
+          assert s.count(anchor) == 1, "anchor not found"
+          add = """                // Start looking for sources as soon as the details page is open
+                          val prefetchIsSeries = (meta.type == "series" || hasEpisodes) && seriesAction != null
+                          LaunchedEffect(
+                              meta.id, meta.type, primaryVideoId,
+                              seriesAction?.seasonNumber, seriesAction?.episodeNumber,
+                              isPrimaryPlayEnabled,
+                          ) {
+                              if (!isPrimaryPlayEnabled || shufflePoolEmpty) return@LaunchedEffect
+                              if (meta.type == "series" && !prefetchIsSeries) return@LaunchedEffect
+                              kotlinx.coroutines.delay(600)
+                              com.nuvio.app.features.streams.StreamsRepository.load(
+                                  type = meta.type,
+                                  videoId = primaryVideoId,
+                                  parentMetaId = meta.id,
+                                  season = if (prefetchIsSeries) seriesAction?.seasonNumber else null,
+                                  episode = if (prefetchIsSeries) seriesAction?.episodeNumber else null,
+                                  manualSelection = false,
+                              )
+                          }
+          """
+          s = s.replace(anchor, add + anchor)
+          open(F, "w", encoding="utf-8").write(s)
+          print("prefetch patch applied")
+          PY
+          grep -n "StreamsRepository.load" "$F"
+          grep -q "^import com.nuvio.app.features.streams.StreamsRepository" "$F" || true
+
       - name: Build fullDebug APK
         run: ./gradlew :androidApp:assembleFullDebug -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore --stacktrace
 
