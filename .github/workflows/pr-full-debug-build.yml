@@ -82,6 +82,19 @@ jobs:
           grep -n "StreamsRepository.load" "$F"
           grep -q "^import com.nuvio.app.features.streams.StreamsRepository" "$F" || true
 
+      - name: Build for arm64 phones only (smaller APK)
+        run: |
+          python3 - <<'PY'
+          F = "androidApp/build.gradle.kts"
+          s = open(F, encoding="utf-8").read()
+          anchor = '        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n    }\n'
+          assert s.count(anchor) == 1, "defaultConfig anchor not found"
+          s = s.replace(anchor, '        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n        ndk { abiFilters += listOf("arm64-v8a") }\n    }\n')
+          open(F, "w", encoding="utf-8").write(s)
+          print("arm64-only applied")
+          PY
+          grep -n "abiFilters" androidApp/build.gradle.kts
+
       - name: Build fullDebug APK
         run: ./gradlew :androidApp:assembleFullDebug -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore --stacktrace
 
